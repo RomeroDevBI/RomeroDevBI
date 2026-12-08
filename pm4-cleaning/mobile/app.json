@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "PM4 Cleaning",
+    "slug": "pm4-cleaning",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "br.com.pm4cleaning.app",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocationWhenInUseUsageDescription": "A localização é registrada no check-in e check-out para comprovar a presença no endereço do cliente."
+      }
+    },
+    "plugins": [
+      "expo-secure-store",
+      ["expo-location", { "locationWhenInUsePermission": "A localização é registrada no check-in e check-out para comprovar a presença no endereço do cliente." }]
+    ]
+  }
+}

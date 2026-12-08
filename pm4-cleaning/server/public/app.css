@@ -1,0 +1,47 @@
+:root{--navy:#12306b;--blue:#1f6fb5;--green:#43b649;--bg:#f3f6fa;--card:#fff;--line:#e1e7ef;--txt:#1b2a41;--mut:#6b7a90;--red:#d64545;--amber:#e0a100}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--txt);background:var(--bg)}
+button,input,select,textarea{font:inherit}
+.login{min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,var(--green),var(--blue) 55%,var(--navy))}
+.login form{background:#fff;padding:32px;border-radius:16px;width:340px;box-shadow:0 20px 50px #0004}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;color:var(--navy);font-size:22px;margin-bottom:18px}
+.drop{width:30px;height:38px;background:linear-gradient(160deg,var(--green),var(--blue));border-radius:50% 50% 50% 50%/60% 60% 40% 40%;display:inline-block}
+label{display:block;font-size:12px;color:var(--mut);margin:12px 0 4px;font-weight:600}
+input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--blue);border-color:transparent}
+.btn{border:0;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer;background:var(--blue);color:#fff}
+.btn:hover{filter:brightness(1.08)}.btn.green{background:var(--green)}.btn.ghost{background:#fff;color:var(--navy);border:1px solid var(--line)}.btn.red{background:var(--red)}.btn.sm{padding:5px 10px;font-size:12px}
+.btn.full{width:100%;margin-top:18px}
+.err{color:var(--red);margin-top:10px;min-height:18px}
+.shell{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+nav{background:var(--navy);color:#fff;padding:18px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
+nav .brand{color:#fff;padding:0 8px}
+nav a{padding:10px 12px;border-radius:8px;color:#cfe0ff;cursor:pointer;text-decoration:none}
+nav a.on,nav a:hover{background:#ffffff1f;color:#fff}
+nav .sp{flex:1}
+main{padding:24px 28px;max-width:1200px}
+h1{margin:0 0 16px;font-size:22px;color:var(--navy)}
+.bar{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:16px}
+.bar>div{min-width:150px}.bar .grow{flex:1}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.kpi small{color:var(--mut);display:block}.kpi b{font-size:24px;color:var(--navy)}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#f7f9fc;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+tr:last-child td{border-bottom:0}
+td.r,th.r{text-align:right}
+.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;background:#e8eef7;color:var(--navy)}
+.tag.agendado{background:#e6f0fb;color:var(--blue)}.tag.em_andamento{background:#fff3d1;color:#8a6500}.tag.concluido{background:#dcf5de;color:#1d7a24}.tag.cancelado{background:#fbe1e1;color:var(--red)}
+.tag.low{background:#fbe1e1;color:var(--red)}
+.mut{color:var(--mut)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tabs{display:flex;gap:4px;margin-bottom:14px}.tabs button{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer}.tabs button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+dialog{border:0;border-radius:14px;padding:24px;width:min(480px,94vw);box-shadow:0 20px 60px #0005}
+dialog::backdrop{background:#0006}
+dialog h2{margin:0 0 4px;color:var(--navy)}
+.acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+#toast{position:fixed;bottom:20px;right:20px;background:var(--navy);color:#fff;padding:10px 16px;border-radius:8px;opacity:0;transition:.3s;pointer-events:none}
+#toast.show{opacity:1}
+.bars{display:flex;align-items:flex-end;gap:4px;height:90px}.bars div{flex:1;background:linear-gradient(var(--blue),var(--green));border-radius:4px 4px 0 0;min-height:2px}
+@media(max-width:800px){.shell{grid-template-columns:1fr}nav{position:static;height:auto;flex-direction:row;flex-wrap:wrap}main{padding:14px}.row2{grid-template-columns:1fr}}

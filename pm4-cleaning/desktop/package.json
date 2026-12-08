@@ -1,0 +1,28 @@
+{
+  "name": "pm4-cleaning-desktop",
+  "version": "1.0.0",
+  "description": "PM4 Cleaning — Servidor + Painel Administrativo (desktop)",
+  "main": "main.js",
+  "private": true,
+  "author": "PM4 Cleaning",
+  "scripts": {
+    "prepare-server": "cd ../server && npm install --omit=dev",
+    "start": "npm run prepare-server && electron .",
+    "dist": "npm run prepare-server && electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^37.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "br.com.pm4cleaning.desktop",
+    "productName": "PM4 Cleaning",
+    "files": ["main.js"],
+    "extraResources": [
+      { "from": "../server", "to": "server", "filter": ["src/**", "public/**", "node_modules/**", "package.json"] }
+    ],
+    "mac": { "target": "dmg", "category": "public.app-category.business" },
+    "win": { "target": "nsis" },
+    "linux": { "target": "AppImage" }
+  }
+}
