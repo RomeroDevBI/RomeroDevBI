@@ -15,17 +15,51 @@ pm4-cleaning/
 | | Funcionário (iOS) | Administrador (iOS + desktop) |
 |---|---|---|
 | Login com usuário e senha | ✅ | ✅ |
-| Serviços do dia (navegar entre dias) | só os seus | de todos, filtro por funcionário |
-| Check-in / check-out com GPS | ✅ | acompanha (com link do mapa no painel) |
-| Baixa de insumos no check-out | ✅ | — |
-| Estoque | insumos em mãos | geral (central + com funcionários) e **por funcionário** |
-| Agendar/editar serviços, clientes | — | painel desktop |
-| Entradas, entregas e ajustes de estoque | — | painel desktop |
-| Contas (usuários) e financeiro (receita, a receber, horas) | — | ✅ |
+| Agenda de serviços por dia | **só os seus** | de todos, com filtro por funcionário |
+| Check-in / check-out em cada casa (GPS) | ✅ **opcional** — dá para concluir direto | acompanha (link do mapa no painel) |
+| Almoço (iniciar / finalizar) | ✅ | vê na jornada |
+| **Jornada**: 1ª casa iniciada → última finalizada (− almoço) | vê a própria | ✅ por dia e funcionário |
+| Fotos de **antes** e **depois** | ✅ (câmera ou galeria) | vê / exclui |
+| **Reportar incidente** (descrição + foto) | ✅ | vê no painel (galeria de incidentes) |
+| Anotações (pedido do cliente / mudança de rotina) | ✅ por serviço | vê; rotina fixa no cadastro do cliente |
+| Painel: tempo por casa, **quem fez** e comparação entre funcionários | — | ✅ |
+| Estoque: entradas (com **preço de compra**), entregas, baixas, ajustes | insumos em mãos | ✅ geral + por funcionário, valor em estoque, **alerta de estoque baixo** |
+| Lembrete ao cliente no dia anterior (WhatsApp / SMS) | — | ✅ |
+| Importação de clientes em massa (CSV) | — | ✅ |
+| Português / English | ✅ | ✅ (app, painel e mensagens aos clientes) |
 
-**Estoque:** compra → *estoque central*; admin faz *entrega* ao funcionário; o funcionário informa o
-que usou no *check-out* (baixa automática). Há ainda devolução e ajuste de inventário, com histórico.
-Insumos abaixo do mínimo geram alerta.
+**Jornada de trabalho:** conta do check-in da primeira casa ao check-out da última. Como o check-in é
+opcional, só entram no cálculo as casas em que houve check-in/check-out; sem check-in na 1ª casa a jornada
+começa na primeira que tiver. O almoço é descontado no tempo líquido.
+
+**Estoque:** compra → *estoque central* (com preço unitário); admin faz *entrega* ao funcionário; o
+funcionário informa o que usou no *check-out* (baixa automática). Há devolução, *baixa* (perda/descarte) e
+ajuste de inventário, com histórico. Insumos abaixo do mínimo geram alerta no painel e no app.
+
+## Lembretes ao cliente (mensagem no dia anterior)
+
+Tela **Lembretes** do painel: lista os serviços de amanhã com a mensagem pronta (no idioma de cada cliente,
+editável) e botões **WhatsApp** e **SMS** que abrem o app do aparelho com o texto preenchido — 1 toque para enviar.
+
+Envio **automático** (opcional, via [Twilio](https://www.twilio.com)): defina as variáveis antes de iniciar o servidor.
+
+| Variável | Exemplo |
+|---|---|
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | credenciais da conta Twilio |
+| `TWILIO_FROM` | número remetente, ex. `+15551234567` |
+| `REMINDER_CHANNEL` | `sms` (padrão) ou `whatsapp` |
+| `REMINDER_HOUR` | hora do envio diário, padrão `18` (ajustável também no painel) |
+| `DEFAULT_COUNTRY_CODE` | código do país para telefones sem `+`, padrão `1` (EUA). Brasil: `55` |
+
+O servidor envia 1 lembrete por serviço, tenta até 3 vezes em caso de falha e mostra o status na tela.
+WhatsApp comercial exige modelo de mensagem aprovado pela Meta; SMS funciona direto.
+
+## Importar clientes em massa
+
+Painel → **Clientes → Importar planilha (CSV)**. Exporte o Excel/Google Sheets como CSV. Colunas aceitas
+(português ou inglês): `nome/name`, `telefone/phone`, `endereço/address`, `observações/notes`, `idioma/language` (pt/en).
+Mostra uma prévia (novos, atualizados, erros por linha) antes de confirmar. Reimportar não duplica: clientes com o
+mesmo telefone (ou nome + endereço) são atualizados. **Baixar modelo** gera um CSV de exemplo.
 
 ## 1. Servidor / desktop
 
@@ -49,6 +83,9 @@ npm run dist     # gera instalador (.dmg / .exe / AppImage) em desktop/dist
 ```
 
 Testes da API: `cd server && npm test`.
+
+Fotos ficam em `PM4_DATA_DIR/photos` e o banco em `PM4_DATA_DIR/pm4.sqlite` — **faça backup das duas**.
+Bancos criados em versões anteriores são migrados automaticamente na primeira inicialização.
 
 ## 2. App iOS
 

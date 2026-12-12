@@ -6,18 +6,22 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ActivityIndicator, View } from 'react-native';
 import * as API from './api';
+import { Lang, t } from './i18n';
 import type { User } from './types';
 import { C } from './theme';
 import Login from './screens/Login';
 import Services from './screens/Services';
 import ServiceDetail from './screens/ServiceDetail';
 import Stock from './screens/Stock';
+import Dashboard from './screens/Dashboard';
 import Accounts from './screens/Accounts';
 import Profile from './screens/Profile';
 
-interface Auth { user: User; signOut: () => Promise<void> }
+interface Auth { user: User; signOut: () => Promise<void>; lang: Lang; changeLang: (l: Lang) => void }
 const AuthCtx = createContext<Auth>(null as unknown as Auth);
 export const useAuth = () => useContext(AuthCtx);
+// Contexto simples para telas sem usuário (login) também trocarem o idioma
+export const LangCtx = createContext<{ lang: Lang; changeLang: (l: Lang) => void }>({ lang: 'pt', changeLang: () => {} });
 
 export type RootStack = { Tabs: undefined; ServiceDetail: { id: number } };
 const Stack = createNativeStackNavigator<RootStack>();
@@ -30,10 +34,11 @@ function TabsNav() {
   const admin = user.role === 'admin';
   return (
     <Tabs.Navigator screenOptions={{ ...header, tabBarActiveTintColor: C.blue }}>
-      <Tabs.Screen name="Services" component={Services} options={{ title: admin ? 'Agenda' : 'Meus serviços', tabBarLabel: admin ? 'Agenda' : 'Hoje' }} />
-      <Tabs.Screen name="Stock" component={Stock} options={{ title: 'Estoque de insumos', tabBarLabel: 'Estoque' }} />
-      {admin && <Tabs.Screen name="Accounts" component={Accounts} options={{ title: 'Contas', tabBarLabel: 'Contas' }} />}
-      <Tabs.Screen name="Profile" component={Profile} options={{ title: 'Perfil', tabBarLabel: 'Perfil' }} />
+      <Tabs.Screen name="Services" component={Services} options={{ title: admin ? t('Agenda') : t('Meus serviços'), tabBarLabel: admin ? t('Agenda') : t('Hoje') }} />
+      {admin && <Tabs.Screen name="Dashboard" component={Dashboard} options={{ title: t('Painel'), tabBarLabel: t('Painel') }} />}
+      <Tabs.Screen name="Stock" component={Stock} options={{ title: t('Estoque de insumos'), tabBarLabel: t('Estoque') }} />
+      {admin && <Tabs.Screen name="Accounts" component={Accounts} options={{ title: t('Contas'), tabBarLabel: t('Contas') }} />}
+      <Tabs.Screen name="Profile" component={Profile} options={{ title: t('Perfil'), tabBarLabel: t('Perfil') }} />
     </Tabs.Navigator>
   );
 }
@@ -42,12 +47,18 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [url, setUrl] = useState('');
+  const [lang, setLang] = useState<Lang>('pt');
 
   const signOut = async () => { await API.logout(); setUser(null); };
+  const changeLang = (l: Lang) => { API.saveLang(l).then(() => setLang(l)); };
 
   useEffect(() => {
     API.setUnauthorizedHandler(() => setUser(null));
-    API.loadSession().then((r) => { setUrl(r.url); setUser(r.user); }).finally(() => setReady(true));
+    (async () => {
+      setLang(await API.loadLang());
+      const r = await API.loadSession();
+      setUrl(r.url); setUser(r.user);
+    })().finally(() => setReady(true));
   }, []);
 
   if (!ready) return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator color={C.blue} size="large" /></View>;
@@ -55,16 +66,19 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style={user ? 'light' : 'dark'} />
-      {!user ? <Login initialUrl={url} onLogin={setUser} /> : (
-        <AuthCtx.Provider value={{ user, signOut }}>
-          <NavigationContainer>
-            <Stack.Navigator screenOptions={header}>
-              <Stack.Screen name="Tabs" component={TabsNav} options={{ headerShown: false }} />
-              <Stack.Screen name="ServiceDetail" component={ServiceDetail} options={{ title: 'Serviço', headerBackTitle: 'Voltar' }} />
-            </Stack.Navigator>
-          </NavigationContainer>
-        </AuthCtx.Provider>
-      )}
+      <LangCtx.Provider value={{ lang, changeLang }}>
+        {!user ? <Login initialUrl={url} onLogin={setUser} /> : (
+          <AuthCtx.Provider value={{ user, signOut, lang, changeLang }}>
+            {/* key={lang}: remonta a navegação para aplicar o novo idioma em títulos e abas */}
+            <NavigationContainer key={lang}>
+              <Stack.Navigator screenOptions={header}>
+                <Stack.Screen name="Tabs" component={TabsNav} options={{ headerShown: false }} />
+                <Stack.Screen name="ServiceDetail" component={ServiceDetail} options={{ title: t('Serviço'), headerBackTitle: t('Voltar') }} />
+              </Stack.Navigator>
+            </NavigationContainer>
+          </AuthCtx.Provider>
+        )}
+      </LangCtx.Provider>
     </SafeAreaProvider>
   );
 }

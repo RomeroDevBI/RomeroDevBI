@@ -3,6 +3,8 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput
 import * as API from '../api';
 import type { User } from '../types';
 import { C } from '../theme';
+import { t } from '../i18n';
+import { LangSwitch } from '../ui_lang';
 import { Btn, ErrorText, s } from '../ui';
 
 export default function Login({ initialUrl, onLogin }: { initialUrl: string; onLogin: (u: User) => void }) {
@@ -22,18 +24,19 @@ export default function Login({ initialUrl, onLogin }: { initialUrl: string; onL
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.navy }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={st.wrap} keyboardShouldPersistTaps="handled">
+        <LangSwitch />
         <View style={st.drop} />
         <Text style={st.brand}>PM4 Cleaning</Text>
-        <Text style={st.sub}>Agendamentos, check-in e check-out</Text>
+        <Text style={st.sub}>{t('Agendamentos, check-in e check-out')}</Text>
         <View style={st.card}>
-          <Text style={st.lbl}>Servidor</Text>
+          <Text style={st.lbl}>{t('Servidor')}</Text>
           <TextInput style={s.input} value={url} onChangeText={setUrl} placeholder="http://192.168.0.10:3000" autoCapitalize="none" autoCorrect={false} keyboardType="url" />
-          <Text style={st.lbl}>Usuário</Text>
+          <Text style={st.lbl}>{t('Usuário')}</Text>
           <TextInput style={s.input} value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} textContentType="username" />
-          <Text style={st.lbl}>Senha</Text>
+          <Text style={st.lbl}>{t('Senha')}</Text>
           <TextInput style={s.input} value={password} onChangeText={setPassword} secureTextEntry textContentType="password" onSubmitEditing={submit} />
           <ErrorText text={err} />
-          <Btn title="Entrar" onPress={submit} loading={busy} disabled={!url || !username || !password} />
+          <Btn title={t('Entrar')} onPress={submit} loading={busy} disabled={!url || !username || !password} />
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

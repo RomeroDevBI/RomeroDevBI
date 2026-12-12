@@ -1,6 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { C, STATUS_COLOR, STATUS_LABEL } from './theme';
+import { C, STATUS_COLOR } from './theme';
+import { statusLabel } from './i18n';
 
 export const Card = ({ children, style }: { children: React.ReactNode; style?: ViewStyle }) => (
   <View style={[s.card, style]}>{children}</View>
@@ -17,7 +18,7 @@ export const Btn = ({ title, onPress, kind = 'green', disabled, loading }: {
 
 export const StatusTag = ({ status }: { status: string }) => {
   const c = STATUS_COLOR[status] || STATUS_COLOR.agendado;
-  return <Text style={[s.tag, { backgroundColor: c.bg, color: c.fg }]}>{STATUS_LABEL[status] || status}</Text>;
+  return <Text style={[s.tag, { backgroundColor: c.bg, color: c.fg }]}>{statusLabel(status)}</Text>;
 };
 
 export const Empty = ({ text }: { text: string }) => <Text style={s.empty}>{text}</Text>;

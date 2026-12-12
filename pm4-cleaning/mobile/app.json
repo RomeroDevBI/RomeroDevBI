@@ -9,13 +9,27 @@
       "supportsTablet": false,
       "bundleIdentifier": "br.com.pm4cleaning.app",
       "infoPlist": {
-        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
-        "NSLocationWhenInUseUsageDescription": "A localização é registrada no check-in e check-out para comprovar a presença no endereço do cliente."
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocationWhenInUseUsageDescription": "A localização é registrada no check-in e check-out. / Location is recorded at check-in and check-out."
       }
     },
     "plugins": [
       "expo-secure-store",
-      ["expo-location", { "locationWhenInUsePermission": "A localização é registrada no check-in e check-out para comprovar a presença no endereço do cliente." }]
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "A localização é registrada no check-in e check-out para comprovar a presença no endereço do cliente."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "A câmera é usada para fotos de antes/depois e de incidentes. / The camera is used for before/after and incident photos.",
+          "photosPermission": "Acesso às fotos para anexar ao serviço. / Photo access to attach to the service."
+        }
+      ]
     ]
   }
 }
