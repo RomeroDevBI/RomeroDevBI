@@ -7,7 +7,7 @@
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test test/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

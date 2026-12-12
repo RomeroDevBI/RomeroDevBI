@@ -3,7 +3,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const mins = (a, b) => (a && b ? Math.max(0, (new Date(b) - new Date(a)) / 60000) : null);
 const round1 = (v) => (v === null ? null : Math.round(v * 10) / 10);
 
-module.exports = ({ app, q, one, run, wrap, must, HttpError, adminOnly }) => {
+module.exports = ({ app, q, one, run, wrap, must, HttpError, adminOnly, atOf }) => {
   const localToday = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
   const dateOf = (v) => { const d = v || localToday(); must(DATE_RE.test(d), 'Data inválida'); return d; };
 
@@ -12,7 +12,7 @@ module.exports = ({ app, q, one, run, wrap, must, HttpError, adminOnly }) => {
     must(req.user.role === 'employee', 'Apenas funcionários registram almoço');
     const date = dateOf(req.body.date);
     must(!one('SELECT 1 FROM lunch_breaks WHERE employee_id = ? AND date = ?', req.user.id, date), 'Almoço já registrado hoje');
-    run('INSERT INTO lunch_breaks (employee_id,date,start_at) VALUES (?,?,?)', req.user.id, date, new Date().toISOString());
+    run('INSERT INTO lunch_breaks (employee_id,date,start_at) VALUES (?,?,?)', req.user.id, date, atOf(req));
     return one('SELECT * FROM lunch_breaks WHERE employee_id = ? AND date = ?', req.user.id, date);
   }));
 
@@ -22,7 +22,7 @@ module.exports = ({ app, q, one, run, wrap, must, HttpError, adminOnly }) => {
     const l = one('SELECT * FROM lunch_breaks WHERE employee_id = ? AND date = ?', req.user.id, date);
     must(l, 'Inicie o almoço primeiro');
     must(!l.end_at, 'Almoço já finalizado');
-    run('UPDATE lunch_breaks SET end_at = ? WHERE id = ?', new Date().toISOString(), l.id);
+    run('UPDATE lunch_breaks SET end_at = ? WHERE id = ?', atOf(req) < l.start_at ? l.start_at : atOf(req), l.id);
     return one('SELECT * FROM lunch_breaks WHERE id = ?', l.id);
   }));
 

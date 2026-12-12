@@ -42,6 +42,18 @@ const EN: Record<string, string> = {
   'Idioma': 'Language', 'Português': 'Portuguese', 'English': 'English',
   'Informe o endereço do servidor': 'Enter the server address', 'Não foi possível conectar ao servidor. Verifique o endereço e a rede Wi‑Fi.': 'Could not connect to the server. Check the address and your Wi‑Fi network.',
   'Insumos': 'Supplies', 'Carregando...': 'Loading...',
+  'item(ns) não enviado(s)': 'item(s) not sent', 'toque para ver': 'tap to view', 'Sem conexão': 'No connection', 'pendência(s) serão enviadas automaticamente': 'pending item(s) will be sent automatically',
+  'Sincronizando': 'Syncing', 'você pode continuar trabalhando; os dados serão enviados depois': 'you can keep working; data will be sent later', 'Tudo sincronizado': 'All synced',
+  'Pendências de sincronização': 'Sync queue', 'Conectado ao servidor': 'Connected to the server', 'Sem conexão com o servidor': 'No connection to the server',
+  'Tudo que você registra fica salvo no aparelho e é enviado automaticamente quando houver conexão.': 'Everything you record is saved on the device and sent automatically when a connection is available.',
+  'Sincronizar agora': 'Sync now', 'Sincronizando…': 'Syncing…', 'Nada pendente. Tudo sincronizado!': 'Nothing pending. All synced!', 'Registrado às': 'Recorded at', 'O servidor recusou': 'The server rejected it',
+  'Tentar de novo': 'Try again', 'Descartar': 'Discard', 'Aguardando envio': 'Waiting to send', 'Esta ação ainda não foi enviada. Descartar apaga o registro do aparelho.': 'This action has not been sent yet. Discarding deletes the record from the device.',
+  'insumos': 'supplies', 'Dados salvos no aparelho (sem conexão)': 'Data saved on the device (offline)', 'Salvo no aparelho — será enviado quando houver conexão.': 'Saved on the device — it will be sent when a connection is available.',
+  'Finalize o serviço em andamento antes de iniciar outro': 'Finish the service in progress before starting another', 'Aguardando envio ao servidor': 'Waiting to be sent to the server',
+  'Sem conexão e sem dados salvos para esta tela.': 'No connection and no saved data for this screen.', 'Foto não encontrada no aparelho': 'Photo not found on the device',
+  'Há pendências não enviadas': 'There are unsent items', 'Se você sair agora, elas serão apagadas. Conecte-se para sincronizar antes de sair.': 'If you sign out now they will be deleted. Connect to sync before signing out.', 'Sair mesmo assim': 'Sign out anyway',
+  'Pendências': 'Pending items', 'Ver pendências': 'View pending items', 'Para abrir o app sem conexão, entre uma vez com internet/Wi‑Fi do servidor.': 'To use the app offline, sign in once while connected to the server.',
+
 };
 
 export const t = (s: string): string => (current === 'en' ? EN[s] ?? s : s);

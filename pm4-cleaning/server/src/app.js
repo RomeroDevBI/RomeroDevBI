@@ -60,6 +60,15 @@ function createApp({ db, jwtSecret, dataDir = path.join(os.tmpdir(), 'pm4-data')
   const adminOnly = (req, _res, next) =>
     req.user.role === 'admin' ? next() : next(new HttpError(403, 'Acesso restrito ao administrador'));
 
+  // Horário em que a ação ocorreu no aparelho (pode ser anterior ao envio, se estava sem internet).
+  // Aceita até 30 dias no passado e 5 min no futuro (relógio do aparelho); fora disso usa o horário do servidor.
+  const atOf = (req) => {
+    const v = req.body && req.body.at;
+    const t = typeof v === 'string' ? Date.parse(v) : NaN;
+    const now = Date.now();
+    return Number.isFinite(t) && t <= now + 5 * 60 * 1000 && t >= now - 30 * 86400000 ? new Date(t).toISOString() : new Date(now).toISOString();
+  };
+
   const attempts = new Map(); // anti força-bruta simples por usuário+IP
   app.post('/api/auth/login', wrap((req) => {
     const username = str(req.body.username);
@@ -79,6 +88,23 @@ function createApp({ db, jwtSecret, dataDir = path.join(os.tmpdir(), 'pm4-data')
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api', auth);
+
+  // Idempotência: o app offline reenvia operações com o mesmo X-Op-Id até receber resposta.
+  // Se a operação já foi processada, devolve a mesma resposta em vez de executar de novo.
+  app.use('/api', (req, res, next) => {
+    const opId = req.method === 'POST' ? String(req.headers['x-op-id'] || '').slice(0, 80) : '';
+    if (!opId) return next();
+    const row = one('SELECT status, body FROM idempotency WHERE op_id = ? AND user_id = ?', opId, req.user.id);
+    if (row) return res.status(row.status).type('json').send(row.body);
+    const send = res.json.bind(res);
+    res.json = (body) => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        run('INSERT OR IGNORE INTO idempotency (op_id, user_id, status, body) VALUES (?,?,?,?)', opId, req.user.id, res.statusCode, JSON.stringify(body));
+      }
+      return send(body);
+    };
+    next();
+  });
 
   app.get('/api/me', wrap((req) => publicUser(req.user)));
   app.post('/api/me/password', wrap((req) => {
@@ -244,7 +270,7 @@ function createApp({ db, jwtSecret, dataDir = path.join(os.tmpdir(), 'pm4-data')
     must(!one("SELECT 1 FROM services WHERE employee_id = ? AND status = 'em_andamento'", req.user.id),
       'Finalize o serviço em andamento antes de iniciar outro');
     run(`UPDATE services SET status='em_andamento', checkin_at=?, checkin_lat=?, checkin_lng=? WHERE id=?`,
-      new Date().toISOString(), coord(req.body.lat, -90, 90), coord(req.body.lng, -180, 180), s.id);
+      atOf(req), coord(req.body.lat, -90, 90), coord(req.body.lng, -180, 180), s.id);
     return withConsumption([one(`${SERVICE_SELECT} WHERE s.id = ?`, s.id)])[0];
   }));
 
@@ -257,12 +283,13 @@ function createApp({ db, jwtSecret, dataDir = path.join(os.tmpdir(), 'pm4-data')
       must(one('SELECT 1 FROM supplies WHERE id = ?', Number(it.supply_id)), 'Insumo inválido');
       must(Number.isFinite(num(it.qty)) && num(it.qty) > 0, 'Quantidade de insumo inválida');
     }
+    const outAt = atOf(req);
     tx(() => {
       run(`UPDATE services SET status='concluido', checkout_at=?, checkout_lat=?, checkout_lng=?, checkout_notes=? WHERE id=?`,
-        new Date().toISOString(), coord(req.body.lat, -90, 90), coord(req.body.lng, -180, 180), str(req.body.notes) || null, s.id);
+        s.checkin_at && outAt < s.checkin_at ? s.checkin_at : outAt, coord(req.body.lat, -90, 90), coord(req.body.lng, -180, 180), str(req.body.notes) || null, s.id);
       for (const it of items) {
-        run(`INSERT INTO supply_movements (supply_id, employee_id, service_id, type, qty, created_by) VALUES (?,?,?,?,?,?)`,
-          Number(it.supply_id), req.user.id, s.id, 'consumo', num(it.qty), req.user.id);
+        run(`INSERT INTO supply_movements (supply_id, employee_id, service_id, type, qty, created_by, created_at) VALUES (?,?,?,?,?,?,?)`,
+          Number(it.supply_id), req.user.id, s.id, 'consumo', num(it.qty), req.user.id, outAt);
       }
     });
     return withConsumption([one(`${SERVICE_SELECT} WHERE s.id = ?`, s.id)])[0];
@@ -394,7 +421,7 @@ function createApp({ db, jwtSecret, dataDir = path.join(os.tmpdir(), 'pm4-data')
   }));
 
   // ---------- módulos: fotos/anotações, almoço/jornada/relatórios, lembretes, importação ----------
-  const ctx = { app, q, one, run, tx, wrap, must, bad, HttpError, adminOnly, str, num, optNum, db, dataDir, reminderSender, SERVICE_SELECT, withConsumption };
+  const ctx = { atOf, app, q, one, run, tx, wrap, must, bad, HttpError, adminOnly, str, num, optNum, db, dataDir, reminderSender, SERVICE_SELECT, withConsumption };
   require('./photos')(ctx);
   require('./workday')(ctx);
   require('./reminders').register(ctx);

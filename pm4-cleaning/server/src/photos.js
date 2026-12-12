@@ -15,7 +15,7 @@ function sniff(buf) {
   return null;
 }
 
-module.exports = ({ app, q, one, run, wrap, must, HttpError, str, dataDir }) => {
+module.exports = ({ app, q, one, run, wrap, must, HttpError, str, dataDir, atOf }) => {
   const dir = path.join(dataDir, 'photos');
   fs.mkdirSync(dir, { recursive: true });
 
@@ -39,7 +39,7 @@ module.exports = ({ app, q, one, run, wrap, must, HttpError, str, dataDir }) => 
     must(type, 'Formato de imagem não suportado (use JPEG ou PNG)');
     const file = `${crypto.randomUUID()}.${type.ext}`;
     fs.writeFileSync(path.join(dir, file), buf, { mode: 0o600 });
-    const r = run('INSERT INTO service_photos (service_id,kind,file,note,created_by) VALUES (?,?,?,?,?)', s.id, kind, file, note || null, req.user.id);
+    const r = run('INSERT INTO service_photos (service_id,kind,file,note,created_by,created_at) VALUES (?,?,?,?,?,?)', s.id, kind, file, note || null, req.user.id, atOf(req));
     return one('SELECT id, kind, note, created_at FROM service_photos WHERE id = ?', r.lastInsertRowid);
   }));
 
@@ -73,7 +73,7 @@ module.exports = ({ app, q, one, run, wrap, must, HttpError, str, dataDir }) => 
     const text = str(req.body.text);
     must(text, 'Escreva a anotação');
     must(text.length <= 2000, 'Anotação muito longa');
-    const r = run('INSERT INTO service_notes (service_id,user_id,text) VALUES (?,?,?)', s.id, req.user.id, text);
+    const r = run('INSERT INTO service_notes (service_id,user_id,text,created_at) VALUES (?,?,?,?)', s.id, req.user.id, text, atOf(req));
     return one(`SELECT n.id, n.text, n.created_at, u.name AS author FROM service_notes n JOIN users u ON u.id = n.user_id WHERE n.id = ?`, r.lastInsertRowid);
   }));
 

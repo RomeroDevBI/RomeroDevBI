@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -10,13 +10,20 @@ import { t } from '../i18n';
 import type { MySupply, PhotoKind, Service } from '../types';
 import { C } from '../theme';
 import { Btn, Card, ErrorText, Loading, StatusTag, s } from '../ui';
+import { SyncBanner } from '../ui_sync';
+import { discard, enqueue, getDay, getMySupplies, getService, loadPhoto, pendingOps, savePhoto, syncNow, useSync } from '../offline/store';
+import { otherInProgress } from '../offline/overlay';
+import { isUp } from '../api';
 
 async function getCoords(): Promise<{ lat?: number; lng?: number }> {
   try {
     const p = await Location.requestForegroundPermissionsAsync();
     if (p.status !== 'granted') return {};
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    const pos = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+    ]);
+    return pos ? { lat: pos.coords.latitude, lng: pos.coords.longitude } : {};
   } catch { return {}; }
 }
 
@@ -43,6 +50,13 @@ async function pickImage(): Promise<string | null> {
   return r.canceled ? null : r.assets[0].base64 ?? null;
 }
 
+// Foto tirada offline: lida do aparelho até ser enviada
+function LocalImage({ k, style }: { k: string; style: object }) {
+  const [b64, setB64] = useState<string | null>(null);
+  useEffect(() => { loadPhoto(k).then(setB64).catch(() => {}); }, [k]);
+  return <Image source={b64 ? { uri: `data:image/jpeg;base64,${b64}` } : undefined} style={style} />;
+}
+
 const KINDS: PhotoKind[] = ['before', 'after'];
 const KIND_LABEL = (k: PhotoKind) => ({ before: t('Antes'), after: t('Depois'), incident: t('Incidente') }[k]);
 
@@ -57,15 +71,16 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const sync = useSync();
   const isMine = user.role === 'employee';
   const open = svc && (svc.status === 'agendado' || svc.status === 'em_andamento');
 
   const load = useCallback(async () => {
     try {
-      setSvc(await API.api<Service>('GET', `/services/${route.params.id}`));
-      if (isMine) setStock(await API.api<MySupply[]>('GET', '/supplies'));
+      setSvc((await getService(route.params.id)).service);
+      if (isMine) setStock((await getMySupplies()).supplies);
     } catch (e) { setErr((e as Error).message); }
-  }, [route.params.id, isMine]);
+  }, [route.params.id, isMine, sync.dataVersion]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   if (!svc) return err ? <ErrorText text={err} /> : <Loading />;
@@ -74,7 +89,12 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
 
   const checkin = async () => {
     if (!(await confirm(t('Check-in'), `${t('Iniciar o serviço em')} ${svc.client_name}?`))) return;
-    await guard(async () => setSvc(await API.api<Service>('POST', `/services/${svc.id}/checkin`, await getCoords())));
+    await guard(async () => {
+      // O servidor só aceita um serviço em andamento por vez: avisa já, mesmo sem conexão
+      const day = await getDay(svc.date).catch(() => null);
+      if (day && otherInProgress(day.services, svc.id)) throw new Error(t('Finalize o serviço em andamento antes de iniciar outro'));
+      await enqueue({ type: 'checkin', serviceId: svc.id, label: `${svc.client_name} · ${svc.start_time}`, ...(await getCoords()) });
+    });
   };
 
   const checkout = async () => {
@@ -82,9 +102,10 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
     if (supplies.some((x) => !Number.isFinite(x.qty))) { setErr(t('Quantidade de insumo inválida')); return; }
     if (!(await confirm(t('Check-out'), t('Finalizar o serviço e registrar os insumos usados?')))) return;
     await guard(async () => {
-      setSvc(await API.api<Service>('POST', `/services/${svc.id}/checkout`, { ...(await getCoords()), supplies, notes }));
+      const withNames = supplies.map((u) => { const m = stock.find((x) => x.id === u.supply_id); return { ...u, name: m?.name, unit: m?.unit }; });
+      await enqueue({ type: 'checkout', serviceId: svc.id, label: `${svc.client_name} · ${svc.start_time}`, supplies: withNames, notes, ...(await getCoords()) });
       setUsed({}); setNotes('');
-      Alert.alert(t('Serviço concluído'), t('Check-out registrado com sucesso.'), [{ text: t('OK'), onPress: () => navigation.goBack() }]);
+      Alert.alert(t('Serviço concluído'), isUp() ? t('Check-out registrado com sucesso.') : t('Salvo no aparelho — será enviado quando houver conexão.'), [{ text: t('OK'), onPress: () => navigation.goBack() }]);
     });
   };
 
@@ -94,18 +115,22 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
     if (!data) return;
     setUploading(true); setErr('');
     try {
-      await API.api('POST', `/services/${svc.id}/photos`, { kind, data, note: text }, 90000);
-      if (kind === 'incident') { setIncident(''); Alert.alert(t('Incidente reportado')); }
-      await load();
+      // A foto é guardada no aparelho primeiro; o envio acontece em segundo plano (com ou sem sinal)
+      const photoKey = await savePhoto(data);
+      await enqueue({ type: 'photo', serviceId: svc.id, kind, note: text?.trim() || undefined, photoKey, label: `${svc.client_name} · ${svc.start_time}` });
+      if (kind === 'incident') { setIncident(''); Alert.alert(t('Incidente reportado'), isUp() ? undefined : t('Salvo no aparelho — será enviado quando houver conexão.')); }
     } catch (e) { setErr((e as Error).message); } finally { setUploading(false); }
   };
 
-  const delPhoto = (id: number) => Alert.alert(t('Excluir foto?'), undefined, [
+  const delPhoto = (p: { id: number; local_key?: string }) => Alert.alert(t('Excluir foto?'), undefined, [
     { text: t('Cancelar'), style: 'cancel' },
-    { text: t('Excluir'), style: 'destructive', onPress: () => guard(async () => { await API.api('DELETE', `/photos/${id}`); await load(); }) },
+    { text: t('Excluir'), style: 'destructive', onPress: () => guard(async () => {
+      if (p.local_key) { const op = pendingOps().find((o) => o.type === 'photo' && o.photoKey === p.local_key); if (op) await discard(op.id); }
+      else { await API.api('DELETE', `/photos/${p.id}`); await load(); }
+    }) },
   ]);
 
-  const addNote = () => guard(async () => { await API.api('POST', `/services/${svc.id}/notes`, { text: note }); setNote(''); await load(); });
+  const addNote = () => guard(async () => { await enqueue({ type: 'note', serviceId: svc.id, text: note.trim(), author: user.name, label: `${svc.client_name} · ${svc.start_time}` }); setNote(''); });
 
   const Photos = ({ kind }: { kind: PhotoKind }) => {
     const ph = svc.photos.filter((p) => p.kind === kind);
@@ -114,8 +139,11 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
         <Text style={{ fontWeight: '700', color: C.txt }}>{KIND_LABEL(kind)}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
           {ph.map((p) => (
-            <Pressable key={p.id} onLongPress={() => delPhoto(p.id)} style={{ marginRight: 8 }}>
-              <Image source={API.photoSource(p.id)} style={{ width: 96, height: 96, borderRadius: 10, backgroundColor: '#e8eef7' }} />
+            <Pressable key={p.id} onLongPress={() => delPhoto(p)} style={{ marginRight: 8 }}>
+              {p.local_key
+                ? <LocalImage k={p.local_key} style={{ width: 96, height: 96, borderRadius: 10, backgroundColor: '#e8eef7' }} />
+                : <Image source={API.photoSource(p.id)} style={{ width: 96, height: 96, borderRadius: 10, backgroundColor: '#e8eef7' }} />}
+              {p.pending && <Text style={{ position: 'absolute', top: 4, left: 4, backgroundColor: '#8a6500', color: '#fff', fontSize: 10, paddingHorizontal: 5, borderRadius: 6, overflow: 'hidden' }}>⏳</Text>}
               {p.note ? <Text style={{ width: 96, fontSize: 11, color: C.mut }} numberOfLines={2}>{p.note}</Text> : null}
             </Pressable>
           ))}
@@ -132,12 +160,14 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
+      {isMine && <SyncBanner />}
       <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <Card>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <Text style={{ fontSize: 20, fontWeight: '800', color: C.navy, flex: 1 }}>{svc.client_name}</Text>
             <StatusTag status={svc.status} />
           </View>
+          {svc.has_pending && <Text style={{ color: '#8a6500', fontWeight: '600', marginTop: 4 }}>⏳ {t('Aguardando envio ao servidor')}</Text>}
           <Text style={[s.mut, { marginTop: 4 }]}>{API.dateLabel(svc.date)} · {svc.start_time}{svc.end_time ? ` – ${svc.end_time}` : ''}</Text>
           <Text style={{ marginTop: 8, color: C.txt }}>{svc.type}</Text>
           {user.role === 'admin' && <Text style={s.mut}>{svc.employee_name} · {API.money(svc.price)}</Text>}
@@ -173,7 +203,7 @@ export default function ServiceDetail({ route, navigation }: NativeStackScreenPr
           {svc.notes_log.length === 0 && <Text style={[s.mut, { marginTop: 6 }]}>{t('Nenhuma anotação ainda.')}</Text>}
           {svc.notes_log.map((n) => (
             <View key={n.id} style={{ backgroundColor: '#f7f9fc', borderRadius: 8, padding: 8, marginTop: 8 }}>
-              <Text style={{ fontSize: 12, color: C.mut }}>{n.author} · {new Date(n.created_at).toLocaleString()}</Text>
+              <Text style={{ fontSize: 12, color: C.mut }}>{n.author} · {new Date(n.created_at).toLocaleString()}{n.pending ? ' ⏳' : ''}</Text>
               <Text>{n.text}</Text>
             </View>
           ))}

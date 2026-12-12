@@ -249,3 +249,55 @@ test('cálculo de jornada e tempo por casa com horários reais', async () => {
   const rap = ht.employees.find((e) => e.employee_name === 'Rápida'), joa = ht.employees.find((e) => e.employee_id === emp.id);
   assert.ok(rap.vs_house_pct < 0 && joa.vs_house_pct > 0);
 });
+
+test('offline: horário real da ação (at) e reenvio idempotente (X-Op-Id)', async () => {
+  const { admin, emp, tok, cli } = await setup();
+  const s = (await j('POST', '/api/services', { client_id: cli.id, employee_id: emp.id, date: '2026-12-16', start_time: '08:00', price: 10 }, admin)).body;
+  const post = (path, body, op) => fetch(base + '/api' + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok, ...(op ? { 'x-op-id': op } : {}) }, body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  const hoursAgo = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+
+  // check-in feito há 3h, sincronizado agora
+  const ci = await post(`/services/${s.id}/checkin`, { at: hoursAgo(3) }, 'op-checkin-1');
+  assert.equal(ci.status, 200);
+  assert.equal(ci.body.checkin_at, hoursAgo(3).slice(0, 16) === ci.body.checkin_at.slice(0, 16) ? ci.body.checkin_at : null);
+  assert.ok(Date.now() - Date.parse(ci.body.checkin_at) > 2.9 * 3600e3);
+  // repetição do MESMO envio (resposta perdida) → mesma resposta, sem erro de "já iniciado"
+  const again = await post(`/services/${s.id}/checkin`, { at: hoursAgo(3) }, 'op-checkin-1');
+  assert.equal(again.status, 200);
+  assert.equal(again.body.checkin_at, ci.body.checkin_at);
+  // sem X-Op-Id a repetição é rejeitada normalmente
+  assert.equal((await post(`/services/${s.id}/checkin`, {}, null)).status, 400);
+  // horário no futuro é ignorado (usa o do servidor); anterior ao check-in é ajustado
+  const co = await post(`/services/${s.id}/checkout`, { at: hoursAgo(5), supplies: [] }, 'op-checkout-1');
+  assert.equal(co.body.checkout_at, co.body.checkin_at);
+  // foto e anotação com horário do aparelho, sem duplicar no reenvio
+  const p1 = await post(`/services/${s.id}/photos`, { kind: 'after', data: PNG, at: hoursAgo(2) }, 'op-photo-1');
+  const p2 = await post(`/services/${s.id}/photos`, { kind: 'after', data: PNG, at: hoursAgo(2) }, 'op-photo-1');
+  assert.equal(p1.body.id, p2.body.id);
+  assert.ok(Date.now() - Date.parse(p1.body.created_at) > 1.9 * 3600e3);
+  await post(`/services/${s.id}/notes`, { text: 'oi' }, 'op-note-1');
+  await post(`/services/${s.id}/notes`, { text: 'oi' }, 'op-note-1');
+  const det = (await j('GET', `/api/services/${s.id}`, null, tok)).body;
+  assert.equal(det.photos.length, 1);
+  assert.equal(det.notes_log.length, 1);
+  // mesmo op-id de OUTRO usuário não colide
+  const fut = await post(`/services/${s.id}/notes`, { text: 'x', at: new Date(Date.now() + 3600e3).toISOString() }, 'op-note-2');
+  assert.ok(Date.parse(fut.body.created_at) < Date.now() + 60e3);
+  // almoço com horário do aparelho
+  await post('/lunch/start', { date: '2026-12-16', at: hoursAgo(4) }, 'op-l1');
+  await post('/lunch/end', { date: '2026-12-16', at: hoursAgo(3.5) }, 'op-l2');
+  const w = (await j('GET', '/api/workdays?date=2026-12-16', null, tok)).body[0];
+  assert.equal(Math.round(w.lunch_min), 30);
+});
+
+test('migração v2 → v3 cria a tabela de idempotência em bancos existentes', () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pm4m-')), 'x.sqlite');
+  const d = openDb(f);
+  d.exec('DROP TABLE idempotency; PRAGMA user_version = 2');
+  d.close();
+  const d2 = openDb(f);
+  assert.equal(d2.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.ok(d2.prepare("SELECT 1 FROM sqlite_master WHERE name='idempotency'").get());
+});

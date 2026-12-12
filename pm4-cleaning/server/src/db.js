@@ -105,7 +105,18 @@ CREATE INDEX IF NOT EXISTS idx_rem_service ON reminders(service_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
-const SCHEMA_VERSION = 2;
+// v3: registro de operações já processadas (envio offline pode repetir a mesma operação sem duplicar)
+const IDEMPOTENCY_TABLE = `
+CREATE TABLE IF NOT EXISTS idempotency (
+  op_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  status INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (op_id, user_id)
+);`;
+
+const SCHEMA_VERSION = 3;
 
 // v1 → v2: preserva todos os dados existentes
 function migrateFromV1(db) {
@@ -138,10 +149,13 @@ function openDb(file) {
   if (!existing) {
     db.exec(SCHEMA);
     db.exec(SCHEMA_V2_TABLES);
+    db.exec(IDEMPOTENCY_TABLE);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  } else if (version < SCHEMA_VERSION) {
-    migrateFromV1(db);
+  } else {
+    if (version < 2) migrateFromV1(db);
+    if (version < 3) { db.exec(IDEMPOTENCY_TABLE); db.exec('PRAGMA user_version = 3'); }
   }
+  db.exec("DELETE FROM idempotency WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-45 days')");
   return db;
 }
 

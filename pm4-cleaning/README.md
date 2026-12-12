@@ -36,6 +36,28 @@ começa na primeira que tiver. O almoço é descontado no tempo líquido.
 funcionário informa o que usou no *check-out* (baixa automática). Há devolução, *baixa* (perda/descarte) e
 ajuste de inventário, com histórico. Insumos abaixo do mínimo geram alerta no painel e no app.
 
+## Modo offline (funcionário sem internet)
+
+O app do funcionário funciona **sem sinal**: tudo é gravado primeiro no aparelho e enviado ao servidor
+automaticamente, em segundo plano, quando a conexão voltar.
+
+- **Funciona offline:** ver a agenda (hoje, ontem e os próximos 7 dias, já carregados), check-in/check-out,
+  almoço, fotos (antes/depois/incidente), anotações, baixa de insumos e a jornada do dia.
+- **Horário real:** cada ação guarda a hora em que foi feita, não a hora do envio — a jornada e o tempo por
+  casa saem corretos mesmo se a sincronização ocorrer horas depois.
+- **Faixa de status** no topo das telas: 📴 sem conexão · 🔄 sincronizando · ✅ tudo sincronizado · ⚠ item com erro.
+  Toque nela (ou em Perfil → *Ver pendências*) para ver a fila, **Sincronizar agora**, tentar de novo ou descartar.
+- **Sem duplicar:** cada ação tem um identificador único; se a conexão cair no meio do envio, o reenvio não repete
+  fotos, anotações nem baixas de estoque. O envio respeita a ordem em que as ações foram feitas.
+- **Conflitos:** se o servidor recusar uma ação (ex.: o admin cancelou o serviço enquanto o funcionário estava
+  offline), ela fica marcada com o motivo e **não trava** as demais.
+- **Primeiro acesso:** o funcionário precisa entrar uma vez com conexão ao servidor (Wi‑Fi da empresa/VPN). Depois disso
+  o app abre e funciona mesmo sem sinal. Sair da conta com pendências não enviadas pede confirmação (elas seriam apagadas).
+- O administrador (iOS/desktop) trabalha sempre online.
+
+Observações: o relógio do aparelho define o horário da ação (o servidor aceita até 30 dias no passado e rejeita horários
+futuros). O app mantém no aparelho só os últimos dias de agenda; fotos pendentes ficam guardadas até o envio.
+
 ## Lembretes ao cliente (mensagem no dia anterior)
 
 Tela **Lembretes** do painel: lista os serviços de amanhã com a mensagem pronta (no idioma de cada cliente,
@@ -82,7 +104,7 @@ npm start        # executa
 npm run dist     # gera instalador (.dmg / .exe / AppImage) em desktop/dist
 ```
 
-Testes da API: `cd server && npm test`.
+Testes: `cd server && npm test` (API + sincronização offline ponta a ponta) e `cd mobile && npm test` (lógica offline do app).
 
 Fotos ficam em `PM4_DATA_DIR/photos` e o banco em `PM4_DATA_DIR/pm4.sqlite` — **faça backup das duas**.
 Bancos criados em versões anteriores são migrados automaticamente na primeira inicialização.

@@ -7,6 +7,8 @@ import type { MySupply, StockOverview } from '../types';
 import { C } from '../theme';
 import { t } from '../i18n';
 import { Card, Chip, Empty, ErrorText, Loading, s } from '../ui';
+import { SyncBanner } from '../ui_sync';
+import { getMySupplies, useSync } from '../offline/store';
 
 export default function Stock() {
   const { user } = useAuth();
@@ -16,21 +18,24 @@ export default function Stock() {
   const [view, setView] = useState<'geral' | 'func'>('geral');
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const sync = useSync();
 
   const load = useCallback(async () => {
     setErr('');
     try {
       if (admin) setOv(await API.api<StockOverview>('GET', '/stock/overview'));
-      else setMine(await API.api<MySupply[]>('GET', '/supplies'));
+      else { const r = await getMySupplies(); setMine(r.supplies); setOffline(r.offline); }
     } catch (e) { setErr((e as Error).message); }
-  }, [admin]);
+  }, [admin, sync.dataVersion]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const refresh = <RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />;
 
   if (!admin) {
     return (
-      <ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={{ padding: 12 }} refreshControl={refresh}>
+      <View style={{ flex: 1 }}><SyncBanner /><ScrollView style={{ backgroundColor: C.bg }} contentContainerStyle={{ padding: 12 }} refreshControl={refresh}>
+        {offline && <Text style={[s.mut, { fontSize: 12 }]}>{t('Dados salvos no aparelho (sem conexão)')}</Text>}
         <Text style={s.mut}>{t('Insumos que estão com você. A baixa é feita no check-out de cada serviço.')}</Text>
         <ErrorText text={err} />
         {!mine ? <Loading /> : mine.length === 0 ? <Empty text={t('Nenhum insumo cadastrado.')} /> : mine.map((m) => (
@@ -41,7 +46,7 @@ export default function Stock() {
             </View>
           </Card>
         ))}
-      </ScrollView>
+      </ScrollView></View>
     );
   }
 

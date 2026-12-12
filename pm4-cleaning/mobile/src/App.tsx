@@ -16,6 +16,8 @@ import Stock from './screens/Stock';
 import Dashboard from './screens/Dashboard';
 import Accounts from './screens/Accounts';
 import Profile from './screens/Profile';
+import Pending from './screens/Pending';
+import { startOffline, stopOffline } from './offline/store';
 
 interface Auth { user: User; signOut: () => Promise<void>; lang: Lang; changeLang: (l: Lang) => void }
 const AuthCtx = createContext<Auth>(null as unknown as Auth);
@@ -23,7 +25,7 @@ export const useAuth = () => useContext(AuthCtx);
 // Contexto simples para telas sem usuário (login) também trocarem o idioma
 export const LangCtx = createContext<{ lang: Lang; changeLang: (l: Lang) => void }>({ lang: 'pt', changeLang: () => {} });
 
-export type RootStack = { Tabs: undefined; ServiceDetail: { id: number } };
+export type RootStack = { Tabs: undefined; ServiceDetail: { id: number }; Pending: undefined };
 const Stack = createNativeStackNavigator<RootStack>();
 const Tabs = createBottomTabNavigator();
 
@@ -49,7 +51,13 @@ export default function App() {
   const [url, setUrl] = useState('');
   const [lang, setLang] = useState<Lang>('pt');
 
-  const signOut = async () => { await API.logout(); setUser(null); };
+  // Funcionário: liga o modo offline (fila + cache + sincronização automática) enquanto estiver logado
+  useEffect(() => {
+    if (user?.role === 'employee') void startOffline(user);
+    else void stopOffline(false);
+  }, [user]);
+
+  const signOut = async () => { await stopOffline(true); await API.logout(); setUser(null); };
   const changeLang = (l: Lang) => { API.saveLang(l).then(() => setLang(l)); };
 
   useEffect(() => {
@@ -74,6 +82,7 @@ export default function App() {
               <Stack.Navigator screenOptions={header}>
                 <Stack.Screen name="Tabs" component={TabsNav} options={{ headerShown: false }} />
                 <Stack.Screen name="ServiceDetail" component={ServiceDetail} options={{ title: t('Serviço'), headerBackTitle: t('Voltar') }} />
+                <Stack.Screen name="Pending" component={Pending} options={{ title: t('Pendências de sincronização'), headerBackTitle: t('Voltar') }} />
               </Stack.Navigator>
             </NavigationContainer>
           </AuthCtx.Provider>

@@ -8,15 +8,17 @@ import { t } from '../i18n';
 import type { Service, User, Workday } from '../types';
 import { C } from '../theme';
 import { Btn, Card, Chip, Empty, ErrorText, Loading, StatusTag, s } from '../ui';
+import { SyncBanner } from '../ui_sync';
+import { enqueue, getDay, useSync } from '../offline/store';
 
 // Cartão do funcionário: jornada do dia (início da 1ª casa → fim da última) e almoço
 function WorkdayCard({ date, wd, onChange }: { date: string; wd: Workday | null; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const isToday = date === API.todayStr();
-  const act = async (path: string) => {
+  const act = async (type: 'lunch_start' | 'lunch_end') => {
     setBusy(true); setErr('');
-    try { await API.api('POST', path, { date }); onChange(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try { await enqueue({ type, date }); onChange(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const lunchStarted = !!wd?.lunch_start, lunchEnded = !!wd?.lunch_end;
   return (
@@ -30,8 +32,8 @@ function WorkdayCard({ date, wd, onChange }: { date: string; wd: Workday | null;
       ) : <Text style={s.mut}>{t('Sem casas iniciadas ainda')}</Text>}
       {lunchStarted && lunchEnded && <Text style={{ marginTop: 6 }}>🍽 {t('Almoço registrado')}: {API.hhmm(wd!.lunch_start)} – {API.hhmm(wd!.lunch_end)} ({API.dur(wd!.lunch_min)})</Text>}
       {lunchStarted && !lunchEnded && <Text style={{ marginTop: 6 }}>🍽 {t('Almoço iniciado às')} {API.hhmm(wd!.lunch_start)}</Text>}
-      {isToday && !lunchStarted && <Btn title={t('Iniciar almoço')} kind="ghost" onPress={() => act('/lunch/start')} loading={busy} />}
-      {isToday && lunchStarted && !lunchEnded && <Btn title={t('Finalizar almoço')} kind="blue" onPress={() => act('/lunch/end')} loading={busy} />}
+      {isToday && !lunchStarted && <Btn title={t('Iniciar almoço')} kind="ghost" onPress={() => act('lunch_start')} loading={busy} />}
+      {isToday && lunchStarted && !lunchEnded && <Btn title={t('Finalizar almoço')} kind="blue" onPress={() => act('lunch_end')} loading={busy} />}
       <ErrorText text={err} />
     </Card>
   );
@@ -47,16 +49,23 @@ export default function Services() {
   const [wd, setWd] = useState<Workday | null>(null);
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const sync = useSync();
   const admin = user.role === 'admin';
 
   const load = useCallback(async () => {
     setErr('');
     try {
       if (admin && !emps.length) setEmps((await API.api<User[]>('GET', '/users')).filter((u) => u.role === 'employee' && u.active));
-      setList(await API.api<Service[]>('GET', `/services?date=${date}${admin && emp ? '&employee_id=' + emp : ''}`));
-      if (!admin) setWd((await API.api<Workday[]>('GET', `/workdays?date=${date}`))[0] || null);
+      if (admin) {
+        setList(await API.api<Service[]>('GET', `/services?date=${date}${emp ? '&employee_id=' + emp : ''}`));
+      } else {
+        // Funcionário: lê do servidor (ou do cache, sem sinal) e aplica o que ainda não foi enviado
+        const r = await getDay(date);
+        setList(r.services); setWd(r.workday); setOffline(r.offline);
+      }
     } catch (e) { setErr((e as Error).message); setList([]); }
-  }, [date, emp, admin, emps.length]);
+  }, [date, emp, admin, emps.length, sync.dataVersion]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -65,6 +74,7 @@ export default function Services() {
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
+      {!admin && <SyncBanner />}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12 }}>
         <Pressable onPress={() => go(API.addDays(date, -1))} hitSlop={12}><Text style={{ fontSize: 28, color: C.blue }}>‹</Text></Pressable>
         <Pressable onPress={() => go(API.todayStr())}>
@@ -82,6 +92,7 @@ export default function Services() {
       )}
       {!admin && list !== null && <WorkdayCard date={date} wd={wd} onChange={load} />}
 
+      {offline && <Text style={[s.mut, { textAlign: 'center', fontSize: 12 }]}>{t('Dados salvos no aparelho (sem conexão)')}</Text>}
       <ErrorText text={err} />
       {list === null ? <Loading /> : (
         <FlatList
@@ -100,6 +111,7 @@ export default function Services() {
                 <Text style={s.mut}>{item.client_address}</Text>
                 <Text style={[s.mut, { marginTop: 4 }]}>{item.type}{admin ? ` · ${item.employee_name} · ${API.money(item.price)}` : ''}{item.duration_min != null ? ` · ⏱ ${API.dur(item.duration_min)}` : ''}</Text>
                 {item.photos.some((p) => p.kind === 'incident') && <Text style={{ color: C.red, fontWeight: '700', marginTop: 4 }}>⚠ {t('Incidente')}</Text>}
+                {item.has_pending && <Text style={{ color: '#8a6500', fontWeight: '600', marginTop: 4 }}>⏳ {t('Aguardando envio ao servidor')}</Text>}
               </Card>
             </Pressable>
           )}
