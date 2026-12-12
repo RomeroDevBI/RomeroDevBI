@@ -3,10 +3,12 @@ const cors = require('cors');
 const path = require('node:path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const os = require('node:os');
+const { tr, langOf } = require('./i18n');
 
 const ROLES = ['admin', 'employee'];
 const STATUS = ['agendado', 'em_andamento', 'concluido', 'cancelado'];
-const MOV_TYPES = ['entrada', 'ajuste', 'entrega', 'devolucao'];
+const MOV_TYPES = ['entrada', 'ajuste', 'entrega', 'devolucao', 'baixa'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
 
@@ -19,9 +21,12 @@ const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v))
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const optNum = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
 
-function createApp({ db, jwtSecret }) {
+function createApp({ db, jwtSecret, dataDir = path.join(os.tmpdir(), 'pm4-data'), reminderSender = null }) {
   const app = express();
   app.use(cors());
+  // Parsers com limite maior só onde é necessário (devem vir antes do parser global)
+  app.use('/api/services/:id/photos', express.json({ limit: '15mb' }));
+  app.use('/api/clients/import', express.json({ limit: '5mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   const wrap = (fn) => (req, res, next) => {
@@ -41,7 +46,8 @@ function createApp({ db, jwtSecret }) {
 
   const auth = (req, _res, next) => {
     const h = req.headers.authorization || '';
-    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    let token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    if (!token && req.method === 'GET' && req.path.startsWith('/photos/') && typeof req.query.token === 'string') token = req.query.token; // <img src>
     if (!token) return next(new HttpError(401, 'Não autenticado'));
     try {
       const { id } = jwt.verify(token, jwtSecret);
@@ -129,34 +135,41 @@ function createApp({ db, jwtSecret }) {
       phone: b.phone !== undefined ? (str(b.phone) || null) : old.phone,
       address: b.address !== undefined ? str(b.address) : old.address,
       notes: b.notes !== undefined ? (str(b.notes) || null) : old.notes,
+      lang: b.lang !== undefined ? b.lang : (old.lang || 'pt'),
       active: b.active !== undefined ? (b.active ? 1 : 0) : (old.active ?? 1),
     };
     must(c.name && c.address, 'Nome e endereço são obrigatórios');
+    must(['pt', 'en'].includes(c.lang), 'Idioma inválido');
     return c;
   };
   app.post('/api/clients', adminOnly, wrap((req) => {
     const c = clientFields(req.body);
-    const r = run('INSERT INTO clients (name,phone,address,notes) VALUES (?,?,?,?)', c.name, c.phone, c.address, c.notes);
+    const r = run('INSERT INTO clients (name,phone,address,notes,lang) VALUES (?,?,?,?,?)', c.name, c.phone, c.address, c.notes, c.lang);
     return one('SELECT * FROM clients WHERE id = ?', r.lastInsertRowid);
   }));
   app.patch('/api/clients/:id', adminOnly, wrap((req) => {
     const old = one('SELECT * FROM clients WHERE id = ?', Number(req.params.id));
     if (!old) throw new HttpError(404, 'Cliente não encontrado');
     const c = clientFields(req.body, old);
-    run('UPDATE clients SET name=?, phone=?, address=?, notes=?, active=? WHERE id=?', c.name, c.phone, c.address, c.notes, c.active, old.id);
+    run('UPDATE clients SET name=?, phone=?, address=?, notes=?, lang=?, active=? WHERE id=?', c.name, c.phone, c.address, c.notes, c.lang, c.active, old.id);
     return one('SELECT * FROM clients WHERE id = ?', old.id);
   }));
 
   // ---------- serviços ----------
   const SERVICE_SELECT = `
     SELECT s.*, c.name AS client_name, c.address AS client_address, c.phone AS client_phone, c.notes AS client_notes,
-           u.name AS employee_name
+           u.name AS employee_name,
+           CASE WHEN s.checkin_at IS NOT NULL AND s.checkout_at IS NOT NULL
+                THEN ROUND((julianday(s.checkout_at) - julianday(s.checkin_at)) * 1440, 1) END AS duration_min
     FROM services s JOIN clients c ON c.id = s.client_id JOIN users u ON u.id = s.employee_id`;
 
   const withConsumption = (rows) => rows.map((s) => ({
     ...s,
     consumption: q(`SELECT m.supply_id, sp.name, sp.unit, m.qty FROM supply_movements m JOIN supplies sp ON sp.id = m.supply_id
                     WHERE m.service_id = ? AND m.type = 'consumo'`, s.id),
+    photos: q(`SELECT id, kind, note, created_at FROM service_photos WHERE service_id = ? ORDER BY id`, s.id),
+    notes_log: q(`SELECT n.id, n.text, n.created_at, u.name AS author FROM service_notes n JOIN users u ON u.id = n.user_id
+                  WHERE n.service_id = ? ORDER BY n.id`, s.id),
   }));
 
   app.get('/api/services', wrap((req) => {
@@ -237,7 +250,8 @@ function createApp({ db, jwtSecret }) {
 
   app.post('/api/services/:id/checkout', wrap((req) => {
     const s = myService(req);
-    must(s.status === 'em_andamento', 'Faça o check-in antes do check-out');
+    // check-in é opcional: é possível concluir direto um serviço agendado
+    must(s.status === 'em_andamento' || s.status === 'agendado', 'Este serviço não pode ser concluído');
     const items = Array.isArray(req.body.supplies) ? req.body.supplies : [];
     for (const it of items) {
       must(one('SELECT 1 FROM supplies WHERE id = ?', Number(it.supply_id)), 'Insumo inválido');
@@ -256,16 +270,17 @@ function createApp({ db, jwtSecret }) {
 
   // ---------- estoque ----------
   // central = entrada + ajuste - entrega + devolucao ; funcionário = entrega - consumo - devolucao
-  const centralStock = `COALESCE((SELECT SUM(CASE type WHEN 'entrada' THEN qty WHEN 'ajuste' THEN qty WHEN 'devolucao' THEN qty WHEN 'entrega' THEN -qty ELSE 0 END)
+  const centralStock = `COALESCE((SELECT SUM(CASE type WHEN 'entrada' THEN qty WHEN 'ajuste' THEN qty WHEN 'devolucao' THEN qty WHEN 'entrega' THEN -qty WHEN 'baixa' THEN -qty ELSE 0 END)
                                   FROM supply_movements WHERE supply_id = s.id),0)`;
   const empHeld = `COALESCE((SELECT SUM(CASE type WHEN 'entrega' THEN qty WHEN 'consumo' THEN -qty WHEN 'devolucao' THEN -qty ELSE 0 END)
                              FROM supply_movements WHERE supply_id = s.id AND employee_id = ?),0)`;
 
+  const lastPrice = `(SELECT unit_price FROM supply_movements WHERE supply_id = s.id AND type = 'entrada' AND unit_price IS NOT NULL ORDER BY id DESC LIMIT 1)`;
   app.get('/api/supplies', wrap((req) => {
     if (req.user.role === 'admin') {
-      return q(`SELECT s.id,s.name,s.unit,s.min_qty,s.active, ${centralStock} AS central_qty,
+      return q(`SELECT s.id,s.name,s.unit,s.min_qty,s.active, ${centralStock} AS central_qty, ${lastPrice} AS last_price,
                 COALESCE((SELECT SUM(CASE type WHEN 'consumo' THEN qty ELSE 0 END) FROM supply_movements WHERE supply_id = s.id),0) AS consumed_total
-                FROM supplies s ORDER BY s.active DESC, s.name`).map((r) => ({ ...r, active: !!r.active, low: r.central_qty <= r.min_qty }));
+                FROM supplies s ORDER BY s.active DESC, s.name`).map((r) => ({ ...r, active: !!r.active, low: r.central_qty <= r.min_qty, stock_value: r.last_price == null ? null : r.central_qty * r.last_price }));
     }
     return q(`SELECT s.id,s.name,s.unit, ${empHeld} AS qty FROM supplies s WHERE s.active = 1 ORDER BY s.name`, req.user.id);
   }));
@@ -296,6 +311,8 @@ function createApp({ db, jwtSecret }) {
   app.post('/api/supplies/movements', adminOnly, wrap((req) => {
     const { supply_id, type, employee_id, note } = req.body;
     const qty = num(req.body.qty);
+    const unitPrice = optNum(req.body.unit_price);
+    must(unitPrice === null || (Number.isFinite(unitPrice) && unitPrice >= 0), 'Preço inválido');
     must(MOV_TYPES.includes(type), 'Tipo de movimentação inválido');
     must(one('SELECT 1 FROM supplies WHERE id = ?', Number(supply_id)), 'Insumo inválido');
     must(Number.isFinite(qty) && qty !== 0, 'Quantidade inválida');
@@ -305,7 +322,7 @@ function createApp({ db, jwtSecret }) {
       emp = Number(employee_id);
       must(one("SELECT 1 FROM users WHERE id = ? AND role = 'employee'", emp), 'Funcionário inválido');
     }
-    if (type === 'entrega') {
+    if (type === 'entrega' || type === 'baixa') {
       const c = one(`SELECT ${centralStock} AS v FROM supplies s WHERE s.id = ?`, Number(supply_id)).v;
       must(qty <= c, `Estoque central insuficiente (disponível: ${c})`);
     }
@@ -313,8 +330,8 @@ function createApp({ db, jwtSecret }) {
       const h = one(`SELECT ${empHeld} AS v FROM supplies s WHERE s.id = ?`, emp, Number(supply_id)).v;
       must(qty <= h, `Funcionário possui apenas ${h} em mãos`);
     }
-    const r = run('INSERT INTO supply_movements (supply_id,employee_id,type,qty,note,created_by) VALUES (?,?,?,?,?,?)',
-      Number(supply_id), emp, type, qty, str(note) || null, req.user.id);
+    const r = run('INSERT INTO supply_movements (supply_id,employee_id,type,qty,unit_price,note,created_by) VALUES (?,?,?,?,?,?,?)',
+      Number(supply_id), emp, type, qty, type === 'entrada' ? unitPrice : null, str(note) || null, req.user.id);
     return one('SELECT * FROM supply_movements WHERE id = ?', r.lastInsertRowid);
   }));
 
@@ -329,7 +346,7 @@ function createApp({ db, jwtSecret }) {
 
   // visão geral + por funcionário
   app.get('/api/stock/overview', adminOnly, wrap(() => {
-    const supplies = q(`SELECT s.id,s.name,s.unit,s.min_qty, ${centralStock} AS central_qty FROM supplies s WHERE s.active = 1 ORDER BY s.name`);
+    const supplies = q(`SELECT s.id,s.name,s.unit,s.min_qty, ${centralStock} AS central_qty, ${lastPrice} AS last_price FROM supplies s WHERE s.active = 1 ORDER BY s.name`);
     const employees = q("SELECT id,name FROM users WHERE role='employee' AND active=1 ORDER BY name");
     const held = q(`SELECT employee_id, supply_id,
         SUM(CASE type WHEN 'entrega' THEN qty WHEN 'consumo' THEN -qty WHEN 'devolucao' THEN -qty ELSE 0 END) AS qty,
@@ -366,21 +383,35 @@ function createApp({ db, jwtSecret }) {
       WHERE u.role = 'employee' AND u.active = 1 GROUP BY u.id ORDER BY u.name`, from, to);
     const lowStock = q(`SELECT s.id,s.name,s.unit,s.min_qty, ${centralStock} AS central_qty FROM supplies s WHERE s.active = 1`)
       .filter((s) => s.central_qty <= s.min_qty);
+    const spend = one(`SELECT COALESCE(SUM(qty * unit_price),0) AS v FROM supply_movements
+      WHERE type = 'entrada' AND unit_price IS NOT NULL AND substr(created_at,1,10) BETWEEN ? AND ?`, from, to).v;
+    const incidents = q(`SELECT p.id, p.note, p.created_at, s.id AS service_id, s.date, c.name AS client_name, u.name AS employee_name
+      FROM service_photos p JOIN services s ON s.id = p.service_id JOIN clients c ON c.id = s.client_id JOIN users u ON u.id = s.employee_id
+      WHERE p.kind = 'incident' AND s.date BETWEEN ? AND ? ORDER BY p.id DESC LIMIT 50`, from, to);
     const byDay = q(`SELECT date, COUNT(*) AS total, COALESCE(SUM(CASE WHEN status='concluido' THEN price END),0) AS receita
       FROM services WHERE date BETWEEN ? AND ? GROUP BY date ORDER BY date`, from, to);
-    return { from, to, totals: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v ?? 0])), byEmployee, lowStock, byDay };
+    return { from, to, totals: { ...Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v ?? 0])), compras: spend }, byEmployee, lowStock, byDay, incidents };
   }));
+
+  // ---------- módulos: fotos/anotações, almoço/jornada/relatórios, lembretes, importação ----------
+  const ctx = { app, q, one, run, tx, wrap, must, bad, HttpError, adminOnly, str, num, optNum, db, dataDir, reminderSender, SERVICE_SELECT, withConsumption };
+  require('./photos')(ctx);
+  require('./workday')(ctx);
+  require('./reminders').register(ctx);
+  require('./clientsImport')(ctx);
 
   // ---------- painel web ----------
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
   // eslint-disable-next-line no-unused-vars
-  app.use((err, _req, res, _next) => {
-    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
-    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON inválido' });
+  app.use((err, req, res, _next) => {
+    const lang = langOf(req);
+    if (err instanceof HttpError) return res.status(err.status).json({ error: tr(err.message, lang) });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: tr('JSON inválido', lang) });
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: tr('Arquivo muito grande', lang) });
     console.error(err);
-    res.status(500).json({ error: 'Erro interno do servidor' });
+    res.status(500).json({ error: tr('Erro interno do servidor', lang) });
   });
   return app;
 }
